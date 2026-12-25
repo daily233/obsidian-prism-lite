@@ -1,5 +1,6 @@
 name: Lite CI
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -17,3 +18,22 @@ jobs:
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm run check
       - run: npm test
+      - name: Verify installation, upgrade and restore in an isolated home
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          export AG_PRISM_GEMINI_CONFIG_DIR="$HOME/config"
+          target="$HOME/config/plugins/obsidian-prism"
+          install_lite() {
+            node tools/install-plugin.cjs --install --target "$target" --no-daemon --no-shortcuts --no-launcher
+          }
+          install_lite
+          test -f "$target/sidecars/daemon/main.mjs"
+          test -f "$target/tools/install-plugin.cjs"
+          node "$target/tools/install-plugin.cjs" --status --target "$target"
+          echo '{"compactThreshold":"85"}' > "$target/config.json"
+          install_lite
+          grep -q '"compactThreshold":"85"' "$target/config.json"
+          node "$target/tools/install-plugin.cjs" --uninstall --target "$target" --no-cdp --no-shortcuts --no-launcher
+          test ! -e "$target/plugin.json"
