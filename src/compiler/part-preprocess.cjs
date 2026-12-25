@@ -1,18 +1,12 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 // 运行时模块清单常量、GLSL/模板预处理、死函数裁剪与静态 CSS 常量折叠
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
-const {
-  DEFAULT_SYNC_SUBDIRS,
-  isSafeManagedRelPath,
-  shouldExcludeSyncRelPath,
-  collectManagedSubdirFiles,
-} = require('../utils/sync-manifest.cjs');
 const { minifyCss, serializeJsValue } = require('./css-pack.cjs');
 const { minifyGlsl } = require('./glsl-minifier.cjs');
 const { JS_KEYWORDS, tokenizeJs } = require('./js-tokenizer.cjs');
-const { buildGuardProvidersTable } = require('../compat/third-party-compat.cjs');
 const {
   serializeTokens,
   decodeSimpleJsString,
@@ -21,94 +15,6 @@ const {
   compactStaticStringArrayMap,
   minifyEmbeddedCssTemplate,
 } = require('./js-serializer.cjs');
-
-// 按需独立通道模块（不打入 Channel 1 主包以严控体积 < 390 KB，仍纳入 SYNC_ROOT_FILES 随安装包/热更新同步）
-const DEFERRED_ROOT_MODULES = [
-  'i18n-locales.js',
-  'crystal-prism-core.js',
-  'dual-mascot-rig.js',
-  'settings-panel.js',
-  'usage-core.js',
-  'home-studio-panel.js',
-  'vial-core.js',
-  'pulse-vial-bridge.js',
-  'host-workbench-enhancer.js',
-  'context-menu-btw.js',
-];
-
-const RUNTIME_PARTS = [
-  'src/runtime/dom-bus.js',
-  'src/runtime/reduced-motion-guard.js',
-  'src/runtime/markdown-single-tilde-guard.js',
-  'src/runtime/font-customizer.js',
-  'src/runtime/titlebar-overlay.js',
-  'src/runtime/holiday-snow-enhancer.js',
-  'src/runtime/ripple-worker.js',
-  'src/runtime/strict-input-focus.js',
-  'src/runtime/battery-power-guard.js',
-  'src/runtime/third-party-guard.js',
-  'i18n-core.js',
-  'animated-icons.js',
-  'motion-engine.js',
-  'ripple-core.js',
-  'conv-aura.js',
-  'smooth-caret.js',
-  'home-ripple-host.js',
-  'model-glyph-crystal.js',
-  'stream-choreography.js',
-  'prism-rim-canvas.js',
-  'ui-runtime.js',
-];
-
-const REPO_ROOT_DIR = path.resolve(__dirname, '..', '..');
-
-const SYNC_SUBDIRS = DEFAULT_SYNC_SUBDIRS;
-
-const BASE_SYNC_ROOT_FILES = Object.freeze([
-  'plugin.json',
-  'package.json',
-  'README.md',
-  'README.en.md',
-  'CHANGELOG.md',
-  'LICENSE',
-  'THIRD_PARTY_NOTICES.md',
-  'config.example.json',
-  'cdp.js',
-  'inject.js',
-  'remove.js',
-  'style.css',
-  'tools/install-plugin.cjs',
-  'workbench/app.js',
-  ...DEFERRED_ROOT_MODULES,
-  ...RUNTIME_PARTS.filter((p) => !p.includes('/')),
-]);
-
-/**
- * 动态拼装同步文件总表（兼容旧版 <= v1.0.8-beta.3 在线同步仅消费 SYNC_ROOT_FILES 的路径）：
- * 基础根目录/工具受管文件 + 实时扫描 src/ 下全部合法运行期文件（去重、POSIX 相对路径、自动过滤非运行期垃圾文件与 symlink）。
- */
-function buildSyncRootFiles(rootDir = REPO_ROOT_DIR) {
-  const out = [];
-  const seen = new Set();
-  const pushUnique = (rel) => {
-    const normalized = String(rel || '').replace(/\\/g, '/');
-    if (!normalized || !isSafeManagedRelPath(normalized) || shouldExcludeSyncRelPath(normalized)) return;
-    const key = normalized.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(normalized);
-  };
-  for (const rel of BASE_SYNC_ROOT_FILES) {
-    pushUnique(rel);
-  }
-  for (const rel of collectManagedSubdirFiles(rootDir, 'src')) {
-    pushUnique(rel);
-  }
-  return out;
-}
-
-const SYNC_ROOT_FILES = buildSyncRootFiles(REPO_ROOT_DIR);
-
 function minifyEmbeddedGlslTemplates(src) {
   if (!src.includes('#version 300 es')) return src;
   return src.replace(/`(\s*#version\s+300\s+es\b(?:\\[\s\S]|(?!\$\{)[^`\\])*)`/g, (full, body) => {
@@ -353,68 +259,6 @@ function stripUnusedUpstreamMenuObserver(src) {
     starBrightnessFor: '',
   });
 }
-
-function stripBrowserRuntimeCjsWrappers(rawSource) {
-  if (typeof rawSource !== 'string' || !rawSource) return rawSource;
-  const lines = rawSource.split(/\r?\n/);
-  const n = lines.length;
-  const cleanOuter = (seg) => seg
-    .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*['"]object['"]\s*(?:&&\s*module\s*)?&&\s*(?:typeof\s+)?module\.exports(?:\s*===\s*['"]object['"])?\s*\)\s*(?:\{[^}]*\}|[^\n;]+;)\s*\r?\n?\s*else\b\s*/g, '')
-    .replace(/\belse\s+if\s*\(\s*typeof\s+module\s*===\s*['"]object['"]\s*&&\s*module\.exports\s*\)\s*(?:\{\s*module\.exports\s*=\s*[^;{}]+;\s*\}|module\.exports\s*=\s*[^;]+;?)/g, '')
-    .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*['"]object['"]\s*(?:&&\s*module\s*)?&&\s*(?:typeof\s+)?module\.exports(?:\s*===\s*['"]object['"])?\s*\)\s*(?:\{\s*module\.exports\s*=\s*[^;{}]+;\s*\}|module\.exports\s*=\s*[^;]+;?)/g, '')
-    .replace(/\btypeof\s+module\s*<\s*['"]u['"]\s*&&\s*\(\s*module\.exports\s*=\s*[^)]+\)\s*;?/g, '')
-    .replace(/\bif\s*\(\s*typeof\s+window\s*(?:!==\s*['"]undefined['"]|<\s*['"]u['"])\s*&&\s*window\s*(?:&&\s*window\s*)?!==\s*(?:root|r)\s*\)\s*(?:\{[^}]*\}|[^;\n]+;)/g, '')
-    .replace(/typeof\s+globalThis\s*(?:!==\s*['"]undefined['"]|<\s*['"]u['"])\s*\?\s*globalThis\s*:\s*(?:typeof\s+window\s*(?:!==\s*['"]undefined['"]|<\s*['"]u['"])\s*\?\s*window\s*:\s*(?:this|null)|window|this|null)/g, 'globalThis');
-  if (n <= 60) return cleanOuter(rawSource);
-  return `${cleanOuter(lines.slice(0, 30).join('\n'))}\n${lines.slice(30, n - 20).join('\n')}\n${cleanOuter(lines.slice(n - 20).join('\n'))}`;
-}
-
-function preprocessPartToUnits(partName, rawSource, rootDir = path.resolve(__dirname, '..', '..'), opts = {}) {
-  const baseSource = opts?.stripBrowserCjs ? stripBrowserRuntimeCjsWrappers(rawSource) : rawSource;
-  const glslCleaned = minifyEmbeddedGlslTemplates(baseSource);
-  if (
-    partName === 'pulse-vial-bridge.js' ||
-    partName === 'settings-panel.js' ||
-    partName === 'home-studio-panel.js' ||
-    partName === 'vendor/pulse-dashboard/inline-fallback.js'
-  ) {
-    return [{ key: partName, src: minifyEmbeddedCssTemplate(glslCleaned), prefix: '' }];
-  }
-  if (partName === 'i18n-locales.js') {
-    return [{ key: partName, src: compactStaticStringArrayMap(glslCleaned, 'UI_TABLE'), prefix: '' }];
-  }
-  if (partName === 'vendor/effort-slider/slider-coexist.js') {
-    const upstreamPath = path.join(rootDir, 'vendor', 'effort-slider', 'upstream-client.js');
-    if (fs.existsSync(upstreamPath) && !glslCleaned.includes('AntigravityCodexEffortSlider = exportsObj')) {
-      let upstreamRaw = stripUnusedUpstreamMenuObserver(fs.readFileSync(upstreamPath, 'utf8'));
-      if (opts?.stripBrowserCjs) upstreamRaw = stripBrowserRuntimeCjsWrappers(upstreamRaw);
-      return [
-        {
-          key: 'vendor/effort-slider/upstream-client.js',
-          src: upstreamRaw,
-          prefix:
-            'globalThis.__agCodexEffortSliderDisableAutoBoot=!0;if(typeof window!=="undefined")window.__agCodexEffortSliderDisableAutoBoot=!0;\n',
-        },
-        { key: partName, src: glslCleaned, prefix: '' },
-      ];
-    }
-  }
-  if (partName === 'src/runtime/third-party-guard.js') {
-    const toJs = (v) =>
-      Array.isArray(v)
-        ? `[${v.map(toJs).join(',')}]`
-        : v && typeof v === 'object'
-          ? `{${Object.entries(v).map(([k, val]) => `${k}:${toJs(val)}`).join(',')}}`
-          : JSON.stringify(v);
-    const ssotReplaced = glslCleaned.replace(
-      /\/\*\s*@ssot:providers-start\s*\*\/[\s\S]*?\/\*\s*@ssot:providers-end\s*\*\//,
-      () => toJs(buildGuardProvidersTable())
-    );
-    return [{ key: partName, src: ssotReplaced, prefix: '' }];
-  }
-  return [{ key: partName, src: glslCleaned, prefix: '' }];
-}
-
 function desugarInterpolatedTemplateTokens(tokens) {
   const out = [];
   let prevSig = null;
@@ -694,18 +538,10 @@ function foldStaticCssConstTokens(tokens) {
   }
   return out;
 }
-
 module.exports = {
-  DEFERRED_ROOT_MODULES,
-  RUNTIME_PARTS,
-  SYNC_SUBDIRS,
-  SYNC_ROOT_FILES,
-  buildSyncRootFiles,
   minifyEmbeddedGlslTemplates,
   stripJsFunctionsByName,
   stripUnusedUpstreamMenuObserver,
-  stripBrowserRuntimeCjsWrappers,
-  preprocessPartToUnits,
   desugarInterpolatedTemplateTokens,
   foldStaticCssConstTokens,
 };

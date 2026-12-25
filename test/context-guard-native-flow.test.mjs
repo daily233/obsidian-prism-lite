@@ -1,3 +1,4 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -651,14 +652,6 @@ test('A1/A2/A3/A4/A5/A6 + B1/B2/B3 context-guard hardening regressions', async (
   assert.equal(qsaCalls, 0);
   ctrlLow.destroy();
 
-  // B2: all 11 locales updated wsContextGuardSafeHint
-  for (const rel of ['dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-i18n-v2-vi.js', 'dock-i18n-v2-pt-br.js']) {
-    require(`../vendor/prism-dock/${rel}`);
-  }
-  const packs = globalThis.__agPrismDockI18n?.packs || {};
-  for (const loc of ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR']) {
-    assert.ok(String(packs[loc]?.wsContextGuardSafeHint || '').includes('/compact'), `missing /compact hint in ${loc}`);
-  }
 });
 
 test('Regression #712-1: fire() re-samples live snapshot and cancels on drop below threshold, offline, or native compaction', async () => {

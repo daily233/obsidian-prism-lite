@@ -1,3 +1,4 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 // Obsidian Prism 守护进程基础常量、路径解析与端口/配置探测（Tier 0）
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,112 +23,6 @@ export const PKG_VERSION = (() => {
 })();
 
 export const METRICS_BINDING = '__agPrismMetricsCall';
-export const REPO_BINDING = '__agPrismRepoCall';
-export const THOUGHT_BINDING = '__agPrismThoughtCall';
-export const USAGE_BINDING = '__agPrismUsageCall';
-export const INLINE_DIFF_BINDING = '__agPrismInlineDiffCall';
-export const SIDEBAR_BINDING = '__agPrismSidebarCall';
-export const WALLPAPER_BINDING = '__agPrismWallpaperCall';
-export const SUGGESTER_BINDING = '__agPrismSuggestCall';
-export const PROMPT_ENHANCER_BINDING = '__agPrismPromptEnhancerCall';
-export const COMPOSER_DRAFTS_BINDING = '__agPrismComposerDraftsRpc';
-export const PARTITIONS_BINDING = '__agPrismPartitionsCall';
-export const PARTITIONS_MAX_PAYLOAD_BYTES = 65536;
-export const PRISM_DOCK_BINDING = '__agPrismDockCall';
-export const PRISM_DOCK_MAX_PAYLOAD_BYTES = 128 * 1024;
-export const CODEX_MEDIA_BINDING = '__agPrismCodexMediaRpc';
-export const CODEX_MEDIA_MAX_PAYLOAD_BYTES = 65536;
-export const CODEX_MEDIA_ALLOWED_ACTIONS = new Set(['register', 'revoke']);
-export const VISUAL_CAPTURE_BINDING = '__agPrismVisualCaptureRpc';
-export const VISUAL_CAPTURE_MAX_PAYLOAD_BYTES = 8192;
-export const THEME_ASSET_BINDING = '__agPrismThemeAssetCall';
-export const THEME_ASSET_MAX_PAYLOAD_BYTES = 8192;
-
-export const WALLPAPER_MAX_PAYLOAD_BYTES = 131072;
-export const WALLPAPER_ALLOWED_ACTIONS = new Set([
-  'get-config',
-  'save-config',
-  'get-state',
-  'set-config',
-  'pick-media',
-  'clear-media',
-  'get-media-blob',
-  'status',
-  'detect-steam',
-  'authorize-steam',
-  'scan-steam',
-  'select-steam',
-  'toggle-favorite',
-  'remove-recent',
-  'restore-recent',
-  'reset-optics-field',
-  'reset-media-preset',
-  'select-recent',
-  'dispatch-ui',
-  'request-runtime-bundle',
-  'request-hud-bundle',
-  'request-scene-bundle',
-  'we-scene-env',
-  'we-scene-props-get',
-  'we-scene-props-set',
-  'we-scene-props-sync-we',
-  'we-scene-props-reset',
-  'we-scene-render',
-  'we-scene-render-status',
-  'we-scene-close',
-  'we-scene-apply-baked',
-  'we-scene-switch-mode',
-  'we-scene-viewport',
-  'we-scene-pause',
-  'we-scene-throttle',
-]);
-
-export const WALLPAPER_MUTATING_ACTIONS = new Set([
-  'save-config',
-  'set-config',
-  'pick-media',
-  'clear-media',
-  'authorize-steam',
-  'select-steam',
-  'toggle-favorite',
-  'remove-recent',
-  'restore-recent',
-  'reset-optics-field',
-  'reset-media-preset',
-  'select-recent',
-  'we-scene-apply-baked',
-  'we-scene-switch-mode',
-]);
-
-export const SUGGESTER_MAX_PAYLOAD_BYTES = 131072;
-export const SUGGESTER_ALLOWED_ACTIONS = new Set([
-  'get-config',
-  'save-config',
-  'fetch-models',
-  'test-connection',
-  'suggest',
-  'cancel',
-  'clear-cache',
-]);
-
-export const PROMPT_ENHANCER_MAX_PAYLOAD_BYTES = 131072;
-export const PROMPT_ENHANCER_ALLOWED_ACTIONS = new Set([
-  'get-config',
-  'save-config',
-  'fetch-models',
-  'test-connection',
-  'enhance',
-  'cancel',
-]);
-
-export const COMPOSER_DRAFTS_MAX_PAYLOAD = 131072;
-export const COMPOSER_DRAFTS_ALLOWED_ACTIONS = new Set([
-  'drafts-load',
-  'drafts-upsert',
-  'drafts-delete',
-  'drafts-clear',
-]);
-
 export const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const RPC_ROUTE_STORAGE = new AsyncLocalStorage();
 export const USAGE_CACHE_MAX_BYTES = 4 * 1024 * 1024;
@@ -136,20 +31,6 @@ export const USAGE_CACHE_MAX_SCOPES = 32;
 export const USAGE_CACHE_MAX_TOTAL_RECORDS = 8000;
 export const LOCAL_COLD_WAKEUP_CAP = 12;
 export const FORBIDDEN_SCOPE_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
-
-export function resolveStorageGuardStatePath(customPath = null) {
-  if (typeof customPath === 'string' && customPath.trim()) {
-    return path.resolve(customPath.trim());
-  }
-  const envPath =
-    typeof process.env.PRISM_STORAGE_GUARD_STATE_PATH === 'string'
-      ? process.env.PRISM_STORAGE_GUARD_STATE_PATH.trim()
-      : '';
-  if (envPath) {
-    return path.resolve(envPath);
-  }
-  return path.join(os.homedir(), '.gemini', 'config', 'obsidian-prism-storage-guard-state.json');
-}
 
 export function resolveUsageCachePath(customPath = null) {
   if (typeof customPath === 'string' && customPath.trim()) {
@@ -239,7 +120,6 @@ export function discoverActivePort(overridePort = null, customPortFile = null) {
   }
   return null;
 }
-
 export function isEligibleTarget(target) {
   return defaultCdp.isEligibleTarget(target);
 }

@@ -1,3 +1,4 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 "use strict";
 
 /**
@@ -7,7 +8,6 @@
  * 1. 将 obsidian-prism 完整同步部署至 ~/.gemini/config/plugins/obsidian-prism
  *    （含 plugin.json、assets/logo.svg、THIRD_PARTY_NOTICES.md、sidecars/daemon/sidecar.json、全部运行时与 vendor/）；
  * 2. 自动停用并清理旧临时插件目录 ~/.gemini/config/plugins/antigravity-prism（若存在用户配置则平滑迁入新目录）；
- * 3. 写入 repo-meta.json 链接本地 Git 源码目录，支持设置面板「检查 / 同步 Git 更新」；
  * 4. 通过纯 Node detached + windowsHide 脱离派生确保后台守护实例已启动并接管当前 CDP 窗口！
  */
 
@@ -447,11 +447,6 @@ function syncHostPluginRegistry(configDir, enable) {
           }
         }
       }
-    }
-    const cachePath = path.join(configDir, "obsidian-prism-thought-cache.json");
-    const cacheStat = assertNotSymbolicLink(cachePath, "thought cache file");
-    if (cacheStat && cacheStat.isFile()) {
-      try { fs.unlinkSync(cachePath); } catch {}
     }
     return true;
   } catch {
@@ -1453,10 +1448,8 @@ async function verifyLiveWindowAttach(targetCdp, portOverride = null) {
       const state = await session.evaluate(
         `(() => ({
         hasPrism: Boolean(window.__agPrism),
-        hasRepoBridge: Boolean(window.__agPrismRepoBridge),
-        hasSidebarBridge: Boolean(window.__agPrismSidebarBridge),
         version: document.documentElement?.getAttribute('data-ag-prism') || null,
-        hasStyle: Boolean(document.getElementById('ag-prism-css')),
+        hasStyle: Boolean(document.getElementById('prism-lite')),
       }))()`,
         false,
         2000
@@ -1471,8 +1464,6 @@ async function verifyLiveWindowAttach(targetCdp, portOverride = null) {
           id: page.id,
           title: safeTitle,
           version: state.version,
-          hasRepoBridge: state.hasRepoBridge,
-          hasSidebarBridge: state.hasSidebarBridge,
         });
       }
     } catch {
@@ -1525,19 +1516,6 @@ async function installPlugin(opts = {}) {
   });
   let copiedFiles = syncedCount;
 
-  // Record linked Git repository metadata so Sidecar can inspect/pull source repo
-  const repoMetaPath = path.join(targetDir, "repo-meta.json");
-  assertNotSymbolicLink(repoMetaPath, "repo-meta.json");
-  try {
-    atomicWriteFileSync(
-      repoMetaPath,
-      JSON.stringify({ sourceRepoDir: sourceDir, installedAt: new Date().toISOString() }, null, 2) + "\n",
-      { encoding: "utf8", mode: 0o600 }
-    );
-  } catch (err) {
-    if (err && /symbolic link/i.test(err.message)) throw err;
-  }
-
   const hostConfigDir = resolveHostGeminiConfigDir(opts.targetDir ? targetDir : null, opts.hostConfigDir || null);
   const targetCfg = path.join(targetDir, "config.json");
   assertNotSymbolicLink(targetCfg, "target config.json");
@@ -1589,25 +1567,6 @@ async function installPlugin(opts = {}) {
     }
   }
 
-  // If installing into default host plugin dir and user already configured obsidian-prism-thought.json
-  // with no explicit `thoughtTranslate` preference yet, default to 'ai'.
-  if (!opts.targetDir && fs.existsSync(targetCfg)) {
-    try {
-      assertNotSymbolicLink(targetCfg, "target config.json");
-      const parsedCfg = JSON.parse(fs.readFileSync(targetCfg, "utf8"));
-      if (parsedCfg && typeof parsedCfg === "object" && parsedCfg.thoughtTranslate === undefined) {
-        const prismThoughtCfg = path.join(os.homedir(), ".gemini", "config", "obsidian-prism-thought.json");
-        if (fs.existsSync(prismThoughtCfg)) {
-          parsedCfg.thoughtTranslate = "ai";
-          parsedCfg.thoughtTrigger = parsedCfg.thoughtTrigger || "preload";
-          atomicWriteFileSync(targetCfg, JSON.stringify(parsedCfg, null, 2) + "\n", {
-            encoding: "utf8",
-            mode: 0o600,
-          });
-        }
-      }
-    } catch {}
-  }
 
   // Ensure ~/.gemini/config/config.json (including 0-byte empty file) registers `obsidian-prism` cleanly
   const registrySynced = syncHostPluginRegistry(hostConfigDir, true);
@@ -1746,7 +1705,7 @@ async function installPlugin(opts = {}) {
     const bootDaemonScript = path.join(targetDir, "sidecars", "daemon", "boot.mjs");
     const legacyDaemonScript = path.join(targetDir, "sidecars", "daemon", "main.mjs");
     const daemonScript = fs.existsSync(bootDaemonScript) ? bootDaemonScript : legacyDaemonScript;
-    const daemonArgs = ["--max-old-space-size=768", daemonScript, "--root", targetDir, "--repo", sourceDir];
+    const daemonArgs = ["--max-old-space-size=768", daemonScript, "--root", targetDir];
     if (cdpPort) daemonArgs.push("--port", String(cdpPort));
 
     const spawnRes = spawnBreakawayNodeProcess(daemonArgs, {
@@ -1791,10 +1750,6 @@ async function installPlugin(opts = {}) {
     } catch {}
   }
 
-  const sidebarStudio = {
-    hasService: fs.existsSync(path.join(targetDir, "vendor", "sidebar-studio", "sidebar-service.mjs")),
-    hasClient: fs.existsSync(path.join(targetDir, "vendor", "sidebar-studio", "sidebar-client.js")),
-  };
 
   const statusSnap = getPluginInstallStatus({
     targetDir,
@@ -1807,12 +1762,9 @@ async function installPlugin(opts = {}) {
   });
 
   const selfCheck = {
-    hasThoughtTranslator: statusSnap.hasThoughtTranslator,
     hasWallpaperChannel: statusSnap.hasWallpaperChannel,
     bareAntigravityRunning: statusSnap.bareAntigravityRunning,
     watcherInstalled: statusSnap.watcherInstalled,
-    thoughtTranslateMode: statusSnap.thoughtTranslateMode,
-    thoughtTranslateDefaultOff: statusSnap.thoughtTranslateMode === "off",
     needsHostRelaunch: Boolean(
       statusSnap.bareAntigravityRunning ||
         (liveCheck && liveCheck.unreachable) ||
@@ -1832,7 +1784,6 @@ async function installPlugin(opts = {}) {
     shortcuts,
     launcher,
     deferredRelaunchHost,
-    sidebarStudio,
     selfCheck,
     daemon: daemonInfo,
     live: liveCheck,
@@ -1875,19 +1826,6 @@ async function uninstallPlugin(opts = {}) {
           } catch {
           } finally {
             if (s) s.close();
-          }
-        }
-        if (typeof cdp.listSwarmTargets === "function" && cdp.SWARM_I18N_REMOVE_EXPRESSION) {
-          const swarmTargets = await cdp.listSwarmTargets(port).catch(() => []);
-          for (const st of swarmTargets) {
-            let s = null;
-            try {
-              s = await cdp.CdpSession.connect(st.webSocketDebuggerUrl, 2000);
-              await s.evaluate(cdp.SWARM_I18N_REMOVE_EXPRESSION);
-            } catch {
-            } finally {
-              if (s) s.close();
-            }
           }
         }
       }
@@ -2135,27 +2073,12 @@ function detectBareAntigravityRunningSync(opts = {}) {
   }
 }
 
-function readThoughtTranslateMode(targetDir) {
-  try {
-    const cfgPath = path.join(targetDir, "config.json");
-    if (!fs.existsSync(cfgPath)) return "off";
-    const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, ""));
-    const raw = typeof parsed?.thoughtTranslate === "string" ? parsed.thoughtTranslate.trim().toLowerCase() : "";
-    return raw || "off";
-  } catch {
-    return "off";
-  }
-}
-
 function getPluginInstallStatus(opts = {}) {
   const targetDir = path.resolve(opts.targetDir || getDefaultPluginTargetDir());
   const pluginJsonPath = path.join(targetDir, "plugin.json");
   const sidecarJsonPath = path.join(targetDir, "sidecars", "daemon", "sidecar.json");
   const logoPath = path.join(targetDir, "assets", "logo.svg");
-  const sidebarServicePath = path.join(targetDir, "vendor", "sidebar-studio", "sidebar-service.mjs");
-  const sidebarClientPath = path.join(targetDir, "vendor", "sidebar-studio", "sidebar-client.js");
-  const thoughtServicePath = path.join(targetDir, "vendor", "thought-translator", "translator-service.mjs");
-  const wallpaperServicePath = path.join(targetDir, "vendor", "wallpaper", "wallpaper-service.mjs");
+  const wallpaperServicePath = path.join(targetDir, "vendor", "wallpaper", "wallpaper-runtime.js");
   const pidFile = path.join(targetDir, ".daemon.pid");
 
   let daemonPid = null;
@@ -2168,24 +2091,18 @@ function getPluginInstallStatus(opts = {}) {
     } catch {}
   }
 
-  const hasThoughtTranslator = fs.existsSync(thoughtServicePath);
   const hasWallpaperChannel = fs.existsSync(wallpaperServicePath);
   const bareAntigravityRunning = detectBareAntigravityRunningSync(opts);
   const watcherInstalled = isStandaloneWatcherInstalled(opts);
-  const thoughtTranslateMode = readThoughtTranslateMode(targetDir);
 
   return {
     installed: fs.existsSync(pluginJsonPath) && fs.existsSync(sidecarJsonPath),
     targetDir,
     hasLogo: fs.existsSync(logoPath),
     hasSidecar: fs.existsSync(sidecarJsonPath),
-    hasSidebarService: fs.existsSync(sidebarServicePath),
-    hasSidebarClient: fs.existsSync(sidebarClientPath),
-    hasThoughtTranslator,
     hasWallpaperChannel,
     bareAntigravityRunning,
     watcherInstalled,
-    thoughtTranslateMode,
     daemonPid,
     daemonAlive,
   };

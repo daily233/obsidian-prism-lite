@@ -1,3 +1,4 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 // Obsidian Prism 统一安装清单（schemaVersion: 2, layoutVersion: 2）与 4 阶段原子事务升级引擎（纯 CJS，兼容 Node 22.0+）
 // 零外部依赖（仅 Node.js >= 22 内置模块），全仓受保护用户路径与清理白名单单一真相源。
 'use strict';
@@ -6,12 +7,11 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { readBoundedRegularFileSync } = require('../utils/fs-safe.cjs');
-const { PERIODIC_3D_ONLY_FILES } = require('../channels/builders-studio.cjs');
 const {
   DEFAULT_SYNC_SUBDIRS,
   SYNC_SRC_ALLOWED_EXTS,
   isSafeManagedRelPath,
-  shouldExcludeSyncRelPath: shouldExcludeBaseSyncRelPath,
+  shouldExcludeSyncRelPath,
   normalizeSyncSubdirs,
   collectManagedSubdirFiles: collectBaseManagedSubdirFiles,
 } = require('../utils/sync-manifest.cjs');
@@ -21,26 +21,6 @@ const MAX_INSTALL_MANIFEST_BYTES = 4 * 1024 * 1024;
 const INSTALL_MANIFEST_SCHEMA_VERSION = 2;
 const INSTALL_MANIFEST_LAYOUT_VERSION = 2;
 const VALID_SCOPES = Object.freeze(['install', 'plugin', 'both']);
-const PERIODIC_3D_ONLY_PATHS = Object.freeze(PERIODIC_3D_ONLY_FILES.map((name) => `vendor/periodic-picker/${name}`));
-const THEME_PACK_DLC_PREFIXES = Object.freeze(['vendor/borealis/']);
-const THEME_PACK_BRIDGE_KEEP = new Set(['vendor/borealis/borealis-asset-bridge.js', 'src/runtime/theme-asset-bridge.js']);
-
-function isPeriodic3dSourcePath(relPath) {
-  return PERIODIC_3D_ONLY_PATHS.includes(relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase());
-}
-
-function isThemePackDlcSourcePath(relPath) {
-  const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase().replace(/^native-plugin\//, '');
-  if (!clean || THEME_PACK_BRIDGE_KEEP.has(clean)) return false;
-  return clean === 'vendor/borealis' || THEME_PACK_DLC_PREFIXES.some((pre) => clean.startsWith(pre));
-}
-
-function shouldExcludeSyncRelPath(relPath, opts = null) {
-  if (shouldExcludeBaseSyncRelPath(relPath) || isPeriodic3dSourcePath(relPath)) return true;
-  const allowDevTheme = opts?.includeThemePackDlcSources === true || process.env.PRISM_LOCAL_DLC_DEV === '1';
-  return !allowDevTheme && isThemePackDlcSourcePath(relPath);
-}
-
 function collectManagedSubdirFiles(rootDir, subDir, opts) {
   return collectBaseManagedSubdirFiles(rootDir, subDir, opts).filter((rel) => !shouldExcludeSyncRelPath(rel));
 }
@@ -102,7 +82,6 @@ const DEFAULT_OBSOLETE_PATHS = Object.freeze([
   'src/daemon/wallpaper-scene-pkg.mjs',
   'src/daemon/wallpaper-scene-tex.mjs',
   'src/daemon/wallpaper-scene-util.mjs',
-  ...PERIODIC_3D_ONLY_PATHS,
   // 已迁出至独立私有仓/签名 DLC 的 Borealis 主题旧源码（安全清理老插件目录残留）
   'vendor/borealis/assets/google-sans-flex-latin-full-normal.woff2',
   'vendor/borealis/assets/sticker_banana.png',
@@ -223,7 +202,6 @@ function buildInstallManifest({
     if (!item || typeof item !== 'object') continue;
     const rawPath = String(item.path ?? item.name ?? '').replace(/\\/g, '/');
     if (!isSafeManagedRelPath(rawPath)) throw new Error(`Unsafe managed entry path in manifest: "${rawPath}"`);
-    if (isPeriodic3dSourcePath(rawPath) || isThemePackDlcSourcePath(rawPath)) continue;
     const scope = VALID_SCOPES.includes(item.scope) ? item.scope : 'plugin';
     let sha256 = typeof item.sha256 === 'string' ? item.sha256.trim().toLowerCase() : '';
     let size = Number.isInteger(item.size) && item.size >= 0 ? item.size : -1;
@@ -654,8 +632,6 @@ module.exports = {
   computeBufferSha256,
   computeFileSha256,
   isSafeManagedRelPath,
-  isPeriodic3dSourcePath,
-  isThemePackDlcSourcePath,
   shouldExcludeSyncRelPath,
   normalizeSyncSubdirs,
   collectManagedSubdirFiles,

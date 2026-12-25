@@ -1,3 +1,4 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -526,7 +527,7 @@ test('OP-3.5 vial-core accentTone response: mono silver-titanium, iris, amber, a
   }
 });
 
-test('Issue #2/#4/#5 high-Hz & win-blur guards: pulse-vial-bridge (<36,864B) 33ms steady throttle + 0fps blur sleep, and prism-rim-canvas DPR 1.5 + <1.5px micro-move skip', async () => {
+test('Pulse vial steady throttle and blur sleep', async () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const bridgePath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pulse-vial-bridge.js');
@@ -534,7 +535,6 @@ test('Issue #2/#4/#5 high-Hz & win-blur guards: pulse-vial-bridge (<36,864B) 33m
   assert.ok(bridgeBytes < 36864, `pulse-vial-bridge.js must stay < 36,864 B, got ${bridgeBytes} B`);
 
   const bridgeMod = require('../pulse-vial-bridge.js');
-  const prismRimMod = require('../prism-rim-canvas.js');
 
   // Part A: pulse-vial-bridge 180Hz steady streaming throttle (>=33ms) & win-blur 0fps pause/wake
   const winListeners = new Map();
@@ -717,103 +717,6 @@ test('Issue #2/#4/#5 high-Hz & win-blur guards: pulse-vial-bridge (<36,864B) 33m
     bridge.destroy();
   }
 
-  // Part B: prism-rim-canvas DPR cap <= 1.5, <1.5px micro-move skip, >=16ms frame clamp, and win-blur early exit
-  const prevWin = globalThis.window;
-  const prevDoc = globalThis.document;
-  const prevPerf = globalThis.performance;
-  const prevRaf = globalThis.requestAnimationFrame;
-  let nowT = 2000;
-  let rimRaf = null;
-  let rimGradCalls = 0;
-  const rimHtmlAttrs = new Map();
-  const fakeCv = {
-    width: 0,
-    height: 0,
-    isConnected: true,
-    classList: { contains: (c) => c === 'ag-cs-prism-rim-cv' },
-    getContext: () => ({
-      globalAlpha: 1,
-      clearRect() {},
-      beginPath() {},
-      roundRect() {},
-      stroke() {},
-      createRadialGradient() {
-        rimGradCalls += 1;
-        return { addColorStop() {} };
-      },
-    }),
-    setAttribute() {},
-    remove() {},
-  };
-  const fakeBox = {
-    isConnected: true,
-    firstElementChild: fakeCv,
-    getAttribute: (k) => (k === 'data-ag-cs-prism-box' ? '1' : null),
-    getBoundingClientRect: () => ({ left: 100, top: 100, right: 300, bottom: 180, width: 200, height: 80 }),
-    appendChild() {},
-    style: { setProperty() {} },
-  };
-  fakeCv.parentElement = fakeBox;
-
-  globalThis.window = { devicePixelRatio: 3 };
-  globalThis.performance = { now: () => nowT };
-  globalThis.requestAnimationFrame = (cb) => { rimRaf = cb; return 1; };
-  globalThis.document = {
-    hidden: false,
-    documentElement: { getAttribute: (k) => (rimHtmlAttrs.has(k) ? rimHtmlAttrs.get(k) : null) },
-    querySelectorAll: (s) => (s.includes('data-ag-cs-prism-box') ? [fakeBox] : []),
-  };
-  try {
-    const rimCtl = prismRimMod.createPrismRimCanvasController({
-      isDestroyed: () => false,
-      isDarkTheme: () => true,
-      motionReduced: () => false,
-      getMinFrameGapMs: () => 4.8, // 180Hz input
-      getAmbientIntensity: () => 1,
-      getAccentTone: () => 'follow',
-      canMountRealCanvas: () => true,
-      setAttrIfChanged() {},
-      runGuardedMut: (fn) => fn(),
-    });
-    rimCtl.onPointerMove({ clientX: 150, clientY: 130 });
-    rimRaf(2000);
-    assert.equal(fakeCv.width, Math.round((200 + 2) * 1.5), 'Prism rim DPR must cap at 1.5 even on 3x Retina displays');
-    assert.equal(rimGradCalls, 1);
-
-    // 180Hz targetFps (4.8ms gap) skips sub-gap +3ms tick and renders on +6ms tick
-    rimCtl.onPointerMove({ clientX: 180, clientY: 140 });
-    nowT = 2003;
-    rimRaf(2003);
-    assert.equal(rimGradCalls, 1, 'flushPrismPointer must honor 4.8ms gap and skip +3ms tick');
-
-    nowT = 2006;
-    rimRaf(2006);
-    assert.equal(rimGradCalls, 2, 'flushPrismPointer must render 180Hz +6ms tick once gap >= 4.8ms');
-
-    // At +20ms, sub-0.5px micro-jitter from (180,140) -> (180.3, 140.2) skips redundant canvas redraw
-    rimCtl.onPointerMove({ clientX: 180.3, clientY: 140.2 });
-    nowT = 2020;
-    rimRaf(2020);
-    assert.equal(rimGradCalls, 2, '<0.5px pointer micro-jitter with unchanged signature must skip redraw');
-
-    // Fine pointer move >= 0.5px (e.g. 1.0px) triggers crisp high-DPI redraw cleanly
-    rimCtl.onPointerMove({ clientX: 181.3, clientY: 140.2 });
-    nowT = 2040;
-    rimRaf(2040);
-    assert.equal(rimGradCalls, 3, '1.0px fine pointer move must redraw smoothly without 1.5px sticky deadzone');
-
-    // data-ag-cs-win-blur="1" skips scheduling rAF on pointermove
-    rimRaf = null;
-    rimHtmlAttrs.set('data-ag-cs-win-blur', '1');
-    rimCtl.onPointerMove({ clientX: 190, clientY: 150 });
-    assert.equal(rimRaf, null, 'onPointerMove must early-exit without scheduling rAF when data-ag-cs-win-blur="1"');
-    rimCtl.teardown();
-  } finally {
-    globalThis.window = prevWin;
-    globalThis.document = prevDoc;
-    globalThis.performance = prevPerf;
-    globalThis.requestAnimationFrame = prevRaf;
-  }
 });
 
 test('vial-core #3a: pointer hotpath caches getBoundingClientRect across 20 pointermoves & pointerdown, invalidates on resize/scroll/ResizeObserver/pointerleave, and detaches cleanly on dispose', () => {

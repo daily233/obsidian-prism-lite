@@ -1,3 +1,4 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 // Obsidian Prism 遥测服务懒加载、闲置释放与 4MB LRU 磁盘缓存引擎（无原型 Mixin，供 TelemetrySubsystem 组合调用）
 import fs from 'node:fs';
 import os from 'node:os';
@@ -194,7 +195,7 @@ export function commitPendingLiveUsageSnapshots(tel) {
 export function isTelemetryDisabled(tel, cfgOverride = null) {
   try {
     const cfg = cfgOverride || tel._getCdp?.()?.readConfig?.();
-    return cfg?.telemetryModule === 'off';
+    return cfg?.telemetryModule === 'off' && cfg?.contextGuard !== 'on';
   } catch {
     return false;
   }

@@ -1,3 +1,4 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 // Obsidian Prism 仓库运行时热同步与插件原子同步模块（纯 CJS，兼容 Node 22.0+）
 // 统一经由 install-manifest.cjs 的 applyManifestAtomicUpgrade 执行同卷 staging + SHA-256 校验 + 回滚保护与用户数据隔离。
 'use strict';
@@ -65,42 +66,6 @@ function hasSymlinkSegment(rootDir, targetPath) {
     }
   }
   return false;
-}
-
-/**
- * 递归清理指定根目录下 cdp.js 及 src/**\/*.cjs 全部 CommonJS 模块的 require.cache，
- * 确保拆分后的 src/ 子模块在热重载或仓库热更新后均能真正重新加载。
- */
-function clearCdpRequireCache(rootDir) {
-  if (!rootDir || typeof rootDir !== 'string') return 0;
-  const absRoot = path.resolve(rootDir);
-  const cdpPath = path.join(absRoot, 'cdp.js');
-  const srcDir = path.join(absRoot, 'src');
-  const cdpNorm = normalizeCmpPath(cdpPath);
-  const srcPrefix = normalizeCmpPath(srcDir) + path.sep;
-  let cleared = 0;
-
-  try {
-    const resolvedCdp = require.resolve(cdpPath);
-    if (require.cache[resolvedCdp]) {
-      delete require.cache[resolvedCdp];
-      cleared += 1;
-    }
-  } catch {}
-
-  for (const key of Object.keys(require.cache)) {
-    let keyNorm = '';
-    try {
-      keyNorm = normalizeCmpPath(key);
-    } catch {
-      continue;
-    }
-    if (keyNorm === cdpNorm || (keyNorm.startsWith(srcPrefix) && keyNorm.endsWith('.cjs'))) {
-      delete require.cache[key];
-      cleared += 1;
-    }
-  }
-  return cleared;
 }
 
 function collectSafeFileIntoStage({
@@ -310,157 +275,6 @@ function collectSafeSubDirIntoStage({
       });
     }
   }
-}
-
-function copyUpdatedRuntimeFromRepo(repoDir, pluginDir, syncFilesList, opts = null) {
-  if (!repoDir || !pluginDir) return 0;
-  const repoRoot = path.resolve(repoDir);
-  const pluginRoot = path.resolve(pluginDir);
-  if (normalizeCmpPath(repoRoot) === normalizeCmpPath(pluginRoot)) return 0;
-
-  let repoRootStat;
-  try {
-    repoRootStat = fs.lstatSync(repoRoot);
-  } catch {
-    return 0;
-  }
-  if (repoRootStat.isSymbolicLink() || !repoRootStat.isDirectory()) return 0;
-
-  try {
-    const pluginRootStat = fs.lstatSync(pluginRoot);
-    if (pluginRootStat.isSymbolicLink() || !pluginRootStat.isDirectory()) return 0;
-  } catch (err) {
-    if (err && err.code !== 'ENOENT') return 0;
-    fs.mkdirSync(pluginRoot, { recursive: true });
-  }
-
-  let realRepoRoot;
-  let realPluginRoot;
-  try {
-    realRepoRoot = fs.realpathSync(repoRoot);
-    realPluginRoot = fs.realpathSync(pluginRoot);
-  } catch {
-    return 0;
-  }
-  if (normalizeCmpPath(realRepoRoot) === normalizeCmpPath(realPluginRoot)) return 0;
-
-  const repoManifest = readInstallManifestFromDir(repoRoot, { requireSafeRead: true });
-  const protectedPaths = mergeProtectedUserPaths(repoManifest?.protectedUserPaths);
-
-  let resolvedFiles = null;
-  let resolvedSubdirs = null;
-  const repoCdpPath = path.join(repoRoot, 'cdp.js');
-  try {
-    const cdpStat = fs.lstatSync(repoCdpPath);
-    if (!cdpStat.isSymbolicLink() && cdpStat.isFile()) {
-      const realCdp = fs.realpathSync(repoCdpPath);
-      if (isPathWithinRoot(realRepoRoot, realCdp)) {
-        clearCdpRequireCache(repoRoot);
-        const freshRepoCdp = require(repoCdpPath);
-        if (Array.isArray(freshRepoCdp?.SYNC_ROOT_FILES) && freshRepoCdp.SYNC_ROOT_FILES.length > 0) {
-          resolvedFiles = freshRepoCdp.SYNC_ROOT_FILES;
-        }
-        if (Array.isArray(freshRepoCdp?.SYNC_SUBDIRS) && freshRepoCdp.SYNC_SUBDIRS.length > 0) {
-          resolvedSubdirs = freshRepoCdp.SYNC_SUBDIRS;
-        }
-      }
-    }
-  } catch {}
-
-  const stage = createSyncStage();
-  const { files: stagedMap } = stage;
-  const files =
-    resolvedFiles ||
-    (Array.isArray(syncFilesList) && syncFilesList.length > 0
-      ? syncFilesList
-      : ['cdp.js', 'style.css', 'ui-runtime.js', 'tools/install-plugin.cjs', 'README.en.md', 'CHANGELOG.md', 'workbench/app.js']);
-  for (const rel of files) {
-    stage.visit(String(rel).split(/[\\/]/).length - 1);
-    collectSafeFileIntoStage({
-      rel,
-      sourceRoot: repoRoot,
-      targetRoot: pluginRoot,
-      realSourceRoot: realRepoRoot,
-      realTargetRoot: realPluginRoot,
-      protectedPaths,
-      stage,
-      strictSymlinkThrow: false,
-    });
-  }
-
-  // 优先消费新仓声明的 SYNC_SUBDIRS（其次 install-manifest.json 的 syncSubdirs / 调用方兜底 / 默认清单），
-  // 经严格路径与受保护路径过滤后递归同步，杜绝未来新增顶层目录漏拷与越界风险。
-  let rawSubdirs = resolvedSubdirs;
-  if (!rawSubdirs && Array.isArray(repoManifest?.syncSubdirs) && repoManifest.syncSubdirs.length > 0) {
-    rawSubdirs = repoManifest.syncSubdirs;
-  }
-  if (!rawSubdirs && Array.isArray(opts?.syncSubdirs) && opts.syncSubdirs.length > 0) {
-    rawSubdirs = opts.syncSubdirs;
-  }
-  const syncSubdirs = normalizeSyncSubdirs(rawSubdirs, {
-    fallback: DEFAULT_SYNC_SUBDIRS,
-    isProtectedPath: (p) => isProtectedUserPath(p, protectedPaths),
-  });
-
-  for (const sub of syncSubdirs) {
-    stage.visit(sub.split('/').length - 1);
-    collectSafeSubDirIntoStage({
-      sub,
-      sourceRoot: repoRoot,
-      targetRoot: pluginRoot,
-      realSourceRoot: realRepoRoot,
-      realTargetRoot: realPluginRoot,
-      protectedPaths,
-      stage,
-      strictSymlinkThrow: false,
-    });
-  }
-
-  // A successful Git pull can precede a failed deployment. A manual retry at
-  // the same SHA must compare the managed files, not the repository HEAD.
-  if (opts?.verifyRuntime) {
-    for (const rel of ['cdp.js', 'ui-runtime.js', 'style.css', 'package.json', 'plugin.json']) {
-      if (!stagedMap.get(rel)?.length) throw new Error('Incomplete runtime: ' + rel);
-    }
-    if (opts.onlyIfChanged) {
-      let identical = true;
-      for (const [rel, data] of stagedMap) {
-        try {
-          const destination = path.join(pluginRoot, rel);
-          if (fs.lstatSync(destination).size === data.length
-            && data.equals(readBoundedRegularFileSync(destination, data.length))) continue;
-        } catch (err) {
-          if (err.code !== 'ENOENT') throw err;
-        }
-        identical = false;
-        break;
-      }
-      if (identical) return 0;
-    }
-  }
-
-  const obsoleteList = [
-    ...DEFAULT_OBSOLETE_PATHS,
-    ...(Array.isArray(repoManifest?.obsoletePaths) ? repoManifest.obsoletePaths : []),
-  ];
-  if (stagedMap.size === 0 && obsoleteList.length === 0) return 0;
-
-  const stagedEntries = [...stagedMap.entries()].map(([p, data]) => ({ path: p, scope: 'plugin', data }));
-  const txManifest = buildInstallManifest({
-    version: repoManifest?.version || '0.0.0',
-    entries: stagedEntries,
-    obsoletePaths: obsoleteList,
-    extraProtectedPaths: repoManifest?.protectedUserPaths || [],
-  });
-  const txRes = applyManifestAtomicUpgrade({
-    targetDir: pluginRoot,
-    stagedFiles: stagedEntries,
-    manifest: txManifest,
-    scope: 'plugin',
-    allowSeedProtected: false,
-    _testHooks: opts && typeof opts === 'object' ? opts._testHooks || null : null,
-  });
-  return txRes.appliedFiles.length;
 }
 
 function clearReadOnlyRegularFile(filePath) {
@@ -679,8 +493,6 @@ function syncPluginDirWithManifest({
 }
 
 module.exports = {
-  clearCdpRequireCache,
-  copyUpdatedRuntimeFromRepo,
   cleanupObsoletePathsInDir,
   hasUserOwnedAssetsInDir,
   removeManagedFilesKeepingUserAssets,

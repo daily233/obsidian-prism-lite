@@ -1,3 +1,4 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 // Stop watch/daemon processes and remove Obsidian Prism from every open Antigravity window.
 // Passing --purge-data additionally removes Prism user configs, caches (including usage rollup cache), and telemetry safely.
 const fs = require('fs');
@@ -6,11 +7,9 @@ const path = require('path');
 const {
   PID_FILE,
   REMOVE_EXPRESSION,
-  SWARM_I18N_REMOVE_EXPRESSION,
   redactSensitiveUrl,
   readPort,
   listPages,
-  listSwarmTargets,
   CdpSession,
   readPidFromLockFile,
   isExpectedDaemonProcess,
@@ -409,24 +408,6 @@ async function main(argv = process.argv.slice(2), opts = {}) {
           console.log(`[✓] 已恢复原生界面: ${safeTitle} (清理节点 ${res?.removed ?? 0})`);
         } finally {
           session.close();
-        }
-      }
-    }
-    let swarmTargets = [];
-    try {
-      swarmTargets = await listSwarmTargets(port);
-    } catch {}
-    if (Array.isArray(swarmTargets) && swarmTargets.length > 0) {
-      for (const target of swarmTargets) {
-        let session = null;
-        try {
-          session = await CdpSession.connect(target.webSocketDebuggerUrl, 2000);
-          await session.evaluate(SWARM_I18N_REMOVE_EXPRESSION);
-          const safeTitle = redactSensitiveUrl(target.title || target.url || 'Swarm');
-          console.log(`[✓] 已恢复原生 Swarm 面板: ${safeTitle}`);
-        } catch {
-        } finally {
-          if (session) session.close();
         }
       }
     }

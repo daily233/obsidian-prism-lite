@@ -1,7 +1,5 @@
-// 下沉运行期独立通道构建器：通道 13（Telemetry 遥测状态栏与实体试管）、通道 14（Effort Slider 推理档位滑条）、
-// 通道 15（Workbench Enhancer 工作台深度增强）、通道 16（Context Menu /btw 右键菜单）
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 'use strict';
-
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -30,7 +28,6 @@ const {
 const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 const { tagChannelExpressionHash } = require('./channel-spec.cjs');
-const { shouldEnableSuggester: isSuggesterEnabled, shouldEnableWorkbenchEnhancer: isEnhancerEnabled } = require('./registry.cjs');
 const { createTelemetryChannelBuilders } = require('./builders-telemetry.cjs');
 
 const EFFORT_SLIDER_WRAPPER_TPL = minifyJs(`(() => {
@@ -126,11 +123,6 @@ function unwrapConfigAndOpts(config, opts, cfgKeys) {
 }
 
 function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
-  function shouldEnableSuggester(config = null) {
-    const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    return isSuggesterEnabled(cfg);
-  }
-
   // ── Channel 13: Telemetry (delegated to builders-telemetry.cjs) ────────────
   const { shouldEnableTelemetry, buildTelemetryChannelExpression } = createTelemetryChannelBuilders({
     rootDir,
@@ -175,6 +167,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       fileEntries,
       opts,
       compileFn: () => {
+        const locale = minifySingleSource(fs.readFileSync(path.join(rootDir, 'vendor/effort-slider/effort-i18n.js'), 'utf8'));
         const cpPre = minifyEmbeddedGlslTemplates(fs.readFileSync(cpPath, 'utf8'));
         const cpMin = minifySingleSource(cpPre, { allowMemberProps: false });
         const ocpMin = minifySingleSource(fs.readFileSync(ocpPath, 'utf8'));
@@ -183,7 +176,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
         const upMin = minifySingleSource(upPre, { allowMemberProps: false });
         const coMin = minifySingleSource(fs.readFileSync(coPath, 'utf8'), { allowMemberProps: false });
         const minRuntime =
-          `${cpMin};\n${ocpMin};\n` +
+          `${locale};${cpMin};\n${ocpMin};\n` +
           (msMin ? `${msMin};\n` : '') +
           'globalThis.__agCodexEffortSliderDisableAutoBoot=!0;if(typeof window!=="undefined")window.__agCodexEffortSliderDisableAutoBoot=!0;\n' +
           `${upMin};\n${coMin}`;
@@ -214,103 +207,6 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       codeHash
     );
   }
-
-  // ── Channel 15: Workbench Enhancer (overlay-scrollbar-clip.js + host-workbench-enhancer.js) ──
-  function shouldEnableWorkbenchEnhancer(config = null) {
-    const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    return isEnhancerEnabled(cfg);
-  }
-
-  function readCompiledWorkbenchEnhancerAssets(opts = null) {
-    const rels = ['src/runtime/host-style-index.js', 'src/runtime/sidebar-motion.js', 'src/runtime/middle-autoscroll.js', 'host-workbench-enhancer.js'];
-    const paths = rels.map((rel) => path.join(rootDir, rel));
-    if (paths.some((p) => !fs.existsSync(p))) {
-      return { sig: '', minRuntime: '', codeHash: '' };
-    }
-    const clipRel = 'vendor/workbench/overlay-scrollbar-clip.js';
-    const clipPath = path.join(rootDir, 'vendor', 'workbench', 'overlay-scrollbar-clip.js');
-    const hasClip = fs.existsSync(clipPath);
-    const sig = `v2|${hasClip ? `${getFileSig(clipPath)}|` : ''}${paths.map(getFileSig).join('|')}`;
-    const cachePath = resolveBundleCachePathOption(opts);
-    const curMem = bundleCache.getChannelMemCache('workbenchEnhancer');
-    if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
-      return curMem;
-    }
-    const baseEntries = rels.map((rel, i) => ({ rel, fullPath: paths[i] }));
-    const fileEntries = hasClip ? [{ rel: clipRel, fullPath: clipPath }, ...baseEntries] : baseEntries;
-    return bundleCache.resolveChannelAssetsWithDiskCache({
-      channelName: 'workbenchEnhancer',
-      sig,
-      fileEntries,
-      opts,
-      compileFn: () => {
-        const clipMin = hasClip ? minifySingleSource(fs.readFileSync(clipPath, 'utf8'), { allowMemberProps: true }) : '';
-        const enhRaw = paths.map((p) => fs.readFileSync(p, 'utf8').replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '')).join(';\n');
-        const mangledEnh = serializeTokens(mangleSafeLocals(foldStaticCssConstTokens(tokenizeJs(`(()=>{${enhRaw}})()`))));
-        const buildCombined = (bodyExpr) => `'use strict';${CHANNEL_MAIN_FRAME_HOST_GUARD}
-const _w=window,_g=globalThis,_a=()=>_w.__agPrism||_w.__agClaudeStyle,sc=()=>_w.__agPrismScrollbarClip||_g.__agPrismScrollbarClip,_s=()=>{try{const a=_a();typeof a?.syncHostEnhancer==='function'?a.syncHostEnhancer():a?.sync?.()}catch{}};
-const _c=()=>{try{_a()?.detachHostEnhancer?.()}catch{}try{const c=sc();c?.__activeGuard?.destroy?.();c?.c?.(document)}catch{}try{document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap,.ag-cs-mid-scroll-reticle')?.forEach?.(n=>n.remove())}catch{}for(const g of[_w,_g])try{delete g.__agPrismHostEnhancer;delete g.__agPrismScrollbarClip;delete g.__agPrismHostStyleIndex;delete g.__agPrismSidebarMotion;delete g.__agPrismMiddleAutoscroll;delete g.__agPrismMiddleScrollActive}catch{}};
-const _d=()=>{try{const c=_a()?.getState?.()?.cfg;return !!(c&&typeof c==='object'&&!(${isEnhancerEnabled})(c))}catch{return !1}};
-const _m=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(document.title||''))))return{ok:!1,status:'skipped-non-host'};if(_d()){_c();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const ex=_w.__agPrismHostEnhancer||_g.__agPrismHostEnhancer;if(ex&&ex.__prismCodeHash===_h){try{_a()?.syncHostEnhancer?.()}catch{}return{ok:!0,reused:!0,codeHash:_h}}_c();_cl&&_cl();${bodyExpr};const mod=_g.__agPrismHostEnhancer||_w.__agPrismHostEnhancer;if(mod&&typeof mod==='object'){sc()?.w?.(mod);mod.__prismCodeHash=_h;for(const g of[_w,_g])try{g.__agPrismHostEnhancer=mod}catch{}}_s();return{ok:!0,status:'mounted',codeHash:_h}};
-if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventListener==='function'){document.addEventListener('DOMContentLoaded',()=>{try{_m()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:_h}}return _m();`;
-        const combined = buildCombined(mangledEnh);
-        const baseEnh = minifySingleSource(`(()=>{${enhRaw}})()`, { allowMemberProps: false });
-        let minRuntime = '(_h,_cl)=>{__BODY__}'.replace('__BODY__', () => minifyJs(buildCombined(baseEnh)));
-        try {
-          const tokens = desugarInterpolatedTemplateTokens(foldStaticCssConstTokens(tokenizeJs(combined)));
-          const occurrences = scanModulePoolCandidates(tokens, false);
-          const selected = [];
-          for (const [strVal, list] of occurrences.entries()) {
-            const valBytes = Buffer.byteLength(strVal, 'utf8');
-            const totalOrig = list.reduce((s, x) => s + x.origBytes, 0);
-            const hasStrLit = list.some((x) => x.kind === 'str');
-            if ((list.length >= 2 && totalOrig > valBytes * 0.35 + 4 + list.length * 2) || (hasStrLit && valBytes >= 8)) {
-              selected.push({ strVal, list, totalOrig });
-            }
-          }
-          if (selected.length > 0) {
-            selected.sort((a, b) => b.list.length - a.list.length || b.totalOrig - a.totalOrig);
-            const packed = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
-              const varNames = activeItems.map((x) => x.varName);
-              const joined = activeItems.map((x) => x.strVal).join('\x7f');
-              const poolExpr = packDeflateBase91Expr(joined, { lzThreshold: 760, sharedGlobal: true });
-              return '(_h,_cl)=>{\'use strict\';const[__VARS__]=__POOL__.split("\\x7f");__BODY__}'
-                .replace('__VARS__', () => varNames.join(','))
-                .replace('__POOL__', () => poolExpr)
-                .replace('__BODY__', () => bodyCode);
-            });
-            if (packed && Buffer.byteLength(packed, 'utf8') + 20 < Buffer.byteLength(minRuntime, 'utf8')) {
-              new vm.Script(packed, { filename: 'workbench-enhancer-bundle.js' });
-              minRuntime = packed;
-            }
-          }
-        } catch {}
-        const wrapExpr = (clipMin ? '((_h)=>(__RT__)(_h,()=>{__CLIP__}))' : '((_h)=>(__RT__)(_h,0))')
-          .replace('__RT__', () => minRuntime)
-          .replace('__CLIP__', () => clipMin);
-        const codeHash = computeHash(wrapExpr);
-        return { minRuntime: wrapExpr, codeHash };
-      },
-    });
-  }
-
-  function buildWorkbenchEnhancerChannelExpression(config = null, opts = null) {
-    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, [
-      'workbenchEnhancer', 'sidebarRestyle', 'sidebar', 'sidebarNavFold', 'scrollBottomMotion', 'motionLevel',
-    ]);
-    const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
-    if (!shouldEnableWorkbenchEnhancer(cfg)) return '';
-    const { minRuntime, codeHash } = readCompiledWorkbenchEnhancerAssets(resolvedOpts);
-    if (!minRuntime || !codeHash) return '';
-
-    const hashJson = serializeJsonForEval(codeHash);
-
-    return tagChannelExpressionHash(
-      `((_h)=>{try{return(${minRuntime})(_h)}catch(err){return{ok:!1,status: 'error', channel: 'workbenchEnhancer',error:String(err&&err.message||err).slice(0,300),stack:String(err&&err.stack||'').slice(0,600)}}})(${hashJson})`,
-      codeHash
-    );
-  }
-
   // ── Channel 16: Context Menu, Four-Zone Pack & /btw ────────────────────────
   const CONTEXT_MENU_FILES = Object.freeze([
     'src/runtime/host-ls-bridge.js',
@@ -439,18 +335,12 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   return {
-    shouldEnableSuggester,
     shouldEnableTelemetry,
     buildTelemetryChannelExpression,
     shouldEnableEffortSlider,
     buildEffortSliderChannelExpression,
-    shouldEnableWorkbenchEnhancer,
-    buildWorkbenchEnhancerChannelExpression,
     shouldEnableContextMenu,
     buildContextMenuChannelExpression,
   };
 }
-
-module.exports = {
-  createRuntimeChannelBuilders,
-};
+module.exports = { createRuntimeChannelBuilders };

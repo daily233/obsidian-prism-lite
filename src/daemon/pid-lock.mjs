@@ -1,3 +1,4 @@
+// Modified for Lite Edition, 2026-12-25. Upstream: RMvdesi/obsidian-prism.
 // Obsidian Prism .daemon.pid 锁抢占、存活检测、释放与优雅关闭既有 daemon（Tier 0，无原型 Mixin）
 import fs from 'node:fs';
 import path from 'node:path';
@@ -5,7 +6,6 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_ROOT_DIR, defaultCdp } from './constants.mjs';
 import { writeFileAtomicSync, canonicalRealpathSync } from './fs-atomic.mjs';
-import { cleanupLedgerSyncBestEffort } from './wallpaper-scene-ledger.mjs';
 
 export const WINDOWS_DAEMON_IMAGE_RE =
   /^(?:node|nodejs|obsidian-prism(?:-watcher)?|watcher|agy-claude-style|antigravity|electron|agy)(?:\.exe)?$/i;
@@ -246,9 +246,6 @@ export class PidLockManager {
     getCdp = () => null,
     loadedCdpVerifier = null,
     daemonPidVerifier = null,
-    sceneLedgerPath = '',
-    sidecarDataDir = '',
-    execFileSyncImpl = null,
   } = {}) {
     this.pidFile = pidFile;
     this.ownerToken = ownerToken;
@@ -256,7 +253,6 @@ export class PidLockManager {
     this._loadedCdpVerifier = typeof loadedCdpVerifier === 'function' ? loadedCdpVerifier : null;
     this._daemonPidVerifier = typeof daemonPidVerifier === 'function' ? daemonPidVerifier : null;
     this._ownerFileCache = null;
-    this._sceneLedgerOptions = { sceneLedgerPath, sidecarDataDir, execFileSyncImpl };
   }
 
   setLoadedCdpVerifier(fn) {
@@ -269,9 +265,6 @@ export class PidLockManager {
     inspectProcess = null,
     queryTasklist = null,
       killProcess = null,
-      sceneLedgerPath = this._sceneLedgerOptions.sceneLedgerPath,
-      sidecarDataDir = this._sceneLedgerOptions.sidecarDataDir,
-      execFileSyncImpl = this._sceneLedgerOptions.execFileSyncImpl,
   } = {}) {
     try {
       if (!this.pidFile) return false;
@@ -353,7 +346,6 @@ export class PidLockManager {
       const killer = typeof killProcess === 'function' ? killProcess : (pid) => process.kill(pid);
       try {
         killer(prevPid);
-        cleanupLedgerSyncBestEffort({ ledgerPath: sceneLedgerPath, sidecarDataDir, execFileSyncImpl });
         return true;
       } catch {
         return false;
